@@ -66,42 +66,62 @@ One workflow, [`.github/workflows/build.yml`](.github/workflows/build.yml), runs
 on pull requests, on pushes to `main`, every Saturday at 03:00 UTC, and on
 manual dispatch (with an optional `force`).
 
-1. **build-test**, once per architecture on a native runner (`ubuntu-24.04`,
-   `ubuntu-24.04-arm`):
+1. **meta** decides the run's immutable tag and creation time once, so both
+   architectures and the index carry the same version.
+2. **build-test**, once per architecture on a native runner (`ubuntu-24.04`,
+   `ubuntu-24.04-arm`), with a read-only token on every event, because it runs
+   code from the pull request and from the skills hub:
    - `tests/public-boundary.sh` (also on pull requests);
-   - build of the `office` target with `--pull`; scheduled, push and dispatch
-     builds use no layer cache, so apt packages are refreshed;
+   - build of the `office` target with `--pull` into one archive (BuildKit's
+     docker exporter: a `docker load` tar that is also an OCI image layout);
+     scheduled, push and dispatch builds use no layer cache, so apt packages
+     are refreshed;
+   - the archive's manifest and config digests are recorded as job outputs
+     before any hub code runs, then the archive is loaded for testing;
    - the hub's contract test, `skills/productivity/office-sandbox/tests/contract.sh`
      from `quokkify/skills` at the ref in the repository variable `HUB_REF`
      (default `main`), run against the candidate image;
    - the size budget (below);
-   - outside pull requests, on `main`: a push of the tested image by digest,
-     without a tag, followed by a check that the pushed image has exactly the
-     layers of the tested one;
    - a composition snapshot (`dpkg-query -W`, `pip freeze`, the sha256 of the
      `rootfs/` files and of every file under `/usr/local`, and the contract
      settings of the image config), compared with the same snapshot of the
-     published `:office` for that architecture and kept as a run artifact.
-   The run's tag and creation time come from a small first job, `meta`.
-2. **publish**, on `main` only, when both architectures passed and the
-   composition changed on at least one of them, or `force` was set, or
-   `:office` does not exist yet: one `docker buildx imagetools create` builds
-   the index and sets both tags. With no change it succeeds and leaves the tags
-   untouched, so a new `:office` digest always means new content.
-3. **report-failure**, when anything failed outside a pull request: opens an
+     published `:office`, pulled anonymously, and kept as a run artifact;
+   - outside pull requests, on `main`: the tested archive is uploaded as a run
+     artifact. Nothing is pushed from this job.
+3. **publish**, on `main` only, after both architectures passed. It is the only
+   job with `packages: write`; it runs no hub code and only the `ci/` scripts
+   of the run's own commit. It stops without publishing, and without failing,
+   when the run's commit is no longer the head of `main`. Otherwise it pushes
+   each tested archive by digest with `skopeo copy --preserve-digests` (the
+   archive must carry the recorded digests, and the registry must then serve
+   the same manifest and config digests), checks that both images carry the
+   run's version label, and publishes when the composition changed on at least
+   one architecture, or `force` was set, or `:office` does not exist yet: one
+   `docker buildx imagetools create` builds the index and sets both tags. With
+   no change it succeeds and leaves the tags untouched, so a new `:office`
+   digest always means new content.
+4. **report-failure**, when anything failed outside a pull request: opens an
    issue labelled `build-failure`, or comments on the open one.
 
 A failure on either architecture publishes nothing: the index is always
-complete and `:office` keeps pointing to the last good image. Digests pushed
-before a later failure stay in the registry untagged; a re-run is safe.
+complete and `:office` keeps pointing to the last good image. Re-running an old
+run publishes nothing, since its commit is no longer the head of `main`;
+re-running the latest run is safe, because the dated tag is never moved to
+other images.
 
-**First publication.** A first `meta` job fixes the run's immutable tag and
-creation time once, so both architectures carry the same version. Each
-architecture pushes its tested image by digest *before* comparing with
-`:office`: once the package exists, the registry answers "not found" for a
-missing `:office`, which counts as "not published yet" and publishes. Any other
-registry error fails the build. A plain first push to `main` therefore
-publishes without `force`.
+**First publication.** build-test reads `:office` without credentials, so for a
+package that was never pushed (or is private) it only learns "unknown". The
+publish job decides: after it has pushed the digests, the package exists and
+the registry answers "not found" for a missing `:office`, which counts as "not
+published yet" and publishes. A plain first push to `main` therefore publishes
+without `force`. If `:office` exists but build-test could not read it, the
+build fails: the package must be public, as the launcher pulls it
+anonymously. Any other registry error also fails the build.
+
+**Pinning.** Third-party actions are pinned by commit SHA with a version
+comment. The first-party `quokkify/ci-kit` reusable workflows and actions in
+the template-generated workflows follow the template's tag pin (`@v4.3.7`), as
+in the skills hub; `ci-kit update` moves them.
 
 **`HUB_REF`.** The contract test lives in `quokkify/skills`. While it exists
 only on a branch of the hub, set the repository variable `HUB_REF` to that
