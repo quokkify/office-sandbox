@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs LibreOffice with a throwaway profile so it works under any uid,
+# including one without a passwd entry.
+profile=$(mktemp -d /tmp/soffice-profile.XXXXXX) || exit 1
+trap 'rm -rf "$profile"' EXIT
+trap 'exit 143' HUP INT TERM
+/usr/bin/soffice --headless "-env:UserInstallation=file://$profile" "$@"
