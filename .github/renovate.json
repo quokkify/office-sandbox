@@ -1,0 +1,20 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>quokkify/renovate-presets//presets/base",
+    "github>quokkify/renovate-presets//presets/github-actions/default",
+    "github>quokkify/renovate-presets//presets/docker/default",
+    "github>quokkify/renovate-presets//presets/python/default",
+    "github>quokkify/renovate-presets//presets/hardening/supply-chain"
+  ],
+  "semanticCommits": "enabled",
+  "semanticCommitType": "deps",
+  "automerge": false,
+  "packageRules": [
+    {
+      "description": "Never automerge in this repository: every update, including the patch and digest updates the base preset would merge, waits for a human review, because the image processes untrusted documents",
+      "matchPackageNames": ["*"],
+      "automerge": false
+    }
+  ]
+}
