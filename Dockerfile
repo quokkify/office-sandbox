@@ -1,6 +1,7 @@
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS core
 
-# Debian forbids pip in the system Python (PEP 668), so libraries go into a venv.
+# The system Python is marked externally managed (PEP 668) and ships without pip,
+# so libraries go into a venv.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*

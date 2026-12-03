@@ -51,6 +51,11 @@ check "no profile left in /tmp" run sh -c '
   soffice --convert-to pdf --outdir /tmp/o /tmp/in.docx >/dev/null 2>&1 &&
   [ -z "$(find /tmp -mindepth 1 -maxdepth 1 \( -name "soffice-profile.*" -o -name .config -o -name libreoffice \))" ]'
 
+check "soffice returns non-zero for a missing input" run sh -c '
+  ! soffice --convert-to pdf --outdir /tmp/o /tmp/does-not-exist.docx >/dev/null 2>&1'
+
+check "office-selftest" run office-selftest
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures check(s) failed" >&2
   exit 1

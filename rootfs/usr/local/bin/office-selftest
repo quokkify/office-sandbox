@@ -1,0 +1,106 @@
+#!/opt/venv/bin/python
+"""Decides whether this image is fit. No arguments; exit 0 means fit.
+
+Runs in a private temporary directory under /tmp and writes nothing else.
+"""
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CYRILLIC = "Привет мир"
+FONT_FAMILIES = ("Liberation", "Carlito", "Caladea", "DejaVu")
+TIMEOUT = 120
+
+
+def soffice(*args):
+    subprocess.run(["soffice", *args], check=True, capture_output=True, timeout=TIMEOUT)
+
+
+def check_imports(work):
+    import docx, openpyxl, pptx, pypdf  # noqa: F401
+
+
+def check_xlsx_recalc(work):
+    import openpyxl
+
+    src = work / "calc.xlsx"
+    out = work / "calc-out"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["A1"], ws["A2"], ws["A3"] = 2, 40, "=SUM(A1:A2)"
+    wb.save(src)
+    soffice("--convert-to", "xlsx", "--outdir", str(out), str(src))
+    value = openpyxl.load_workbook(out / "calc.xlsx", data_only=True).active["A3"].value
+    if value != 42:
+        raise AssertionError(f"cached SUM is {value!r}, expected 42")
+
+
+def check_docx_to_pdf(work):
+    import docx
+    import pypdf
+
+    src = work / "text.docx"
+    d = docx.Document()
+    d.add_paragraph(CYRILLIC)
+    d.save(src)
+    soffice("--convert-to", "pdf", "--outdir", str(work), str(src))
+    text = "".join(p.extract_text() for p in pypdf.PdfReader(work / "text.pdf").pages)
+    if CYRILLIC not in text:
+        raise AssertionError(f"{CYRILLIC!r} not found in PDF text {text!r}")
+
+
+def check_pptx_to_pdf(work):
+    import pptx
+    import pypdf
+
+    src = work / "slide.pptx"
+    prs = pptx.Presentation()
+    prs.slides.add_slide(prs.slide_layouts[6])
+    prs.save(src)
+    soffice("--convert-to", "pdf", "--outdir", str(work), str(src))
+    pages = len(pypdf.PdfReader(work / "slide.pdf").pages)
+    if pages != 1:
+        raise AssertionError(f"PDF has {pages} pages, expected 1")
+
+
+def check_fonts(work):
+    out = subprocess.run(
+        ["fc-list", ":", "family"], check=True, capture_output=True, text=True, timeout=TIMEOUT
+    ).stdout
+    missing = [f for f in FONT_FAMILIES if f not in out]
+    if missing:
+        raise AssertionError(f"fonts not visible to fontconfig: {', '.join(missing)}")
+
+
+def check_no_java(work):
+    out = subprocess.run(
+        ["dpkg-query", "-W", "-f", "${Package}\n"],
+        check=True, capture_output=True, text=True, timeout=TIMEOUT,
+    ).stdout
+    java = [p for p in out.split() if re.search(r"-(jre|jdk)", p)]
+    if java:
+        raise AssertionError(f"java packages installed: {', '.join(java)}")
+
+
+CHECKS = (check_imports, check_xlsx_recalc, check_docx_to_pdf,
+          check_pptx_to_pdf, check_fonts, check_no_java)
+
+
+def main():
+    failed = 0
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        for check in CHECKS:
+            try:
+                check(Path(tmp))
+            except Exception as e:
+                detail = getattr(e, "stderr", b"") or b""
+                if isinstance(detail, bytes):
+                    detail = detail.decode(errors="replace")
+                print(f"office-selftest: FAIL {check.__name__}: {e!r} {detail.strip()}", file=sys.stderr)
+                failed += 1
+    return 1 if failed else 0
+
+
+sys.exit(main())
