@@ -65,6 +65,27 @@ def check_pptx_to_pdf(work):
         raise AssertionError(f"PDF has {pages} pages, expected 1")
 
 
+def check_pdf_render(work):
+    import pypdf
+
+    pdf = work / "page.pdf"
+    writer = pypdf.PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    with open(pdf, "wb") as f:
+        writer.write(f)
+    prefix = work / "page"
+    subprocess.run(
+        ["pdftoppm", "-png", "-r", "50", "-f", "1", "-l", "1", str(pdf), str(prefix)],
+        check=True, capture_output=True, timeout=TIMEOUT,
+    )
+    pngs = list(work.glob("page-*.png"))
+    if len(pngs) != 1:
+        raise AssertionError(f"expected one PNG, found {len(pngs)}")
+    head = pngs[0].read_bytes()[:4]
+    if head != b"\x89PNG":
+        raise AssertionError(f"not a PNG, starts with {head!r}")
+
+
 def check_fonts(work):
     out = subprocess.run(
         ["fc-list", ":", "family"], check=True, capture_output=True, text=True, timeout=TIMEOUT
@@ -85,7 +106,7 @@ def check_no_java(work):
 
 
 CHECKS = (check_imports, check_xlsx_recalc, check_docx_to_pdf,
-          check_pptx_to_pdf, check_fonts, check_no_java)
+          check_pptx_to_pdf, check_pdf_render, check_fonts, check_no_java)
 
 
 def main():

@@ -17,6 +17,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libreoffice-calc-nogui libreoffice-writer-nogui libreoffice-impress-nogui \
         fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-dejavu-core \
+        poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 COPY rootfs/ /
 
