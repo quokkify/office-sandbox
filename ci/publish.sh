@@ -1,23 +1,22 @@
 #!/bin/sh
-# Publishes the tested per-architecture images as one index under the moving
-# tag :office and the immutable tag :office-YYYYMMDD-rN, or leaves both tags
-# untouched when the composition did not change.
-# Usage: FORCE=true|false sh ci/publish.sh IMAGE VERSION RESULTS_DIR
-# VERSION is the run's immutable tag, office-YYYYMMDD-rN, decided once per run.
-# RESULTS_DIR holds one result-<arch> directory per architecture, each with the
-# files digest, version, published and changed written by the build-test job.
-# Exit status: 0 published or nothing to publish, 1 failure, 2 usage.
+# Publishes the two images already pushed by digest as one index under the
+# moving tag :office and the immutable tag :office-YYYYMMDD-rN, or leaves both
+# tags untouched when nothing changed.
+# Usage: sh ci/publish.sh IMAGE VERSION
+# Environment (from the build-test job and the workflow):
+#   MANIFEST_AMD64, MANIFEST_ARM64  manifest digests pushed by push-archive.sh
+#   CHANGED_AMD64, CHANGED_ARM64    true|false|unknown from composition-diff.sh
+#   FORCE                           true publishes regardless of the composition
+# Needs `docker login` to the registry. Exit status: 0 published or nothing to
+# publish, 1 failure (nothing tagged), 2 usage.
 set -eu
 
-archs='amd64 arm64'
-
-if [ "$#" -ne 3 ]; then
-  echo "usage: $0 IMAGE VERSION RESULTS_DIR" >&2
+if [ "$#" -ne 2 ]; then
+  echo "usage: $0 IMAGE VERSION" >&2
   exit 2
 fi
 image=$1
 version=$2
-results=$3
 case $version in
   office-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-r[0-9]*) ;;
   *)
@@ -31,36 +30,63 @@ summary() {
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$1" >>"$GITHUB_STEP_SUMMARY"; fi
 }
 
+# The images themselves must say what the tag will say: a consumer reads the
+# version label to name the image it runs and to roll back to it.
 sources=
-reason=
-for arch in $archs; do
-  dir=$results/result-$arch
-  for f in digest version published changed; do
-    if [ ! -s "$dir/$f" ]; then
-      echo "publish: missing $f for $arch" >&2
-      exit 1
-    fi
-  done
-  digest=$(cat "$dir/digest")
-  case $digest in
-    sha256:*) ;;
+changed=false
+unknown=
+for arch in amd64 arm64; do
+  case $arch in
+    amd64) manifest=${MANIFEST_AMD64:-} state=${CHANGED_AMD64:-} ;;
+    arm64) manifest=${MANIFEST_ARM64:-} state=${CHANGED_ARM64:-} ;;
+  esac
+  case $manifest in
+    sha256:[0-9a-f]*) ;;
     *)
-      echo "publish: invalid digest for $arch: $digest" >&2
+      echo "publish: invalid or missing manifest digest for $arch: $manifest" >&2
       exit 1
       ;;
   esac
-  # Sanity check: the image was labelled with this run's version.
-  if [ "$(cat "$dir/version")" != "$version" ]; then
-    echo "publish: the $arch result is not from version $version" >&2
+  config=$(docker buildx imagetools inspect --format '{{json .Image}}' "$image@$manifest")
+  label=$(printf '%s\n' "$config" | jq -r '.config.Labels["org.opencontainers.image.version"] // ""')
+  platform=$(printf '%s\n' "$config" | jq -r '.architecture')
+  if [ "$label" != "$version" ] || [ "$platform" != "$arch" ]; then
+    echo "publish: $image@$manifest is $platform with version label '$label', expected $arch and $version" >&2
     exit 1
   fi
-  sources="$sources $image@$digest"
-  if [ "$(cat "$dir/published")" = false ]; then reason=${reason:-":office does not exist yet"}; fi
-  if [ "$(cat "$dir/changed")" = true ]; then reason=${reason:-"composition changed on $arch"}; fi
+  sources="$sources $image@$manifest"
+  case $state in
+    true) changed=true ;;
+    false) ;;
+    *) unknown="$unknown $arch" ;;
+  esac
 done
-if [ "${FORCE:-false}" = true ]; then reason="forced"; fi
 
-if [ -z "$reason" ]; then
+# Whether :office exists is asked with the write credentials after this run
+# pushed into the package, so a missing tag is a definite "not found" (ghcr.io
+# answers "denied" only for a package that was never pushed).
+if err=$(docker buildx imagetools inspect --raw "$image:office" 2>&1 >/dev/null); then
+  exists=true
+else
+  case $err in
+    *"$image:office: not found"* | *"manifest unknown"* | *"MANIFEST_UNKNOWN"*) exists=false ;;
+    *)
+      echo "publish: cannot tell whether $image:office exists: $err" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+if [ "${FORCE:-false}" = true ]; then
+  reason=forced
+elif [ "$exists" = false ]; then
+  reason=":office does not exist yet"
+elif [ -n "$unknown" ]; then
+  echo "publish: $image:office exists, but build-test could not read it anonymously to compare (${unknown# }); the package must be public" >&2
+  exit 1
+elif [ "$changed" = true ]; then
+  reason="composition changed"
+else
   summary "Composition unchanged: :office and the dated tags are left untouched."
   exit 0
 fi

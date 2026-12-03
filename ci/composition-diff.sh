@@ -5,13 +5,13 @@
 #   published=true|false|unknown   whether PUBLISHED exists in the registry
 #   changed=true|false|unknown     whether the compositions differ
 # Usage: sh ci/composition-diff.sh CANDIDATE PUBLISHED PLATFORM OUTDIR
-# A missing tag is a state, not an error: the registry answers "not found"
-# (ghcr.io: "<ref>: not found"; the distribution spec: MANIFEST_UNKNOWN) and the
-# result is published=false. ghcr.io answers "denied" instead when the package
-# itself has never been pushed, so the workflow pushes this run's image by digest
-# before calling this script. Any other error is a failure when STRICT=true;
-# otherwise (pull requests, possibly without registry access) it gives unknown.
-# Exit status: 0 compared or skipped, 1 failure, 2 usage.
+# It runs without registry credentials. A pull that succeeds gives
+# published=true and the comparison. "Not found" for the tag (ghcr.io:
+# "<ref>: not found"; the distribution spec: MANIFEST_UNKNOWN) gives
+# published=false. Anything else, including ghcr.io's "denied" for a package
+# that was never pushed or is private, and network errors, gives unknown: the
+# publish job, which holds the write credentials, decides those cases.
+# Exit status: 0 compared or unknown, 1 the candidate could not be read, 2 usage.
 set -eu
 
 if [ "$#" -ne 4 ]; then
@@ -36,8 +36,7 @@ if ! err=$(docker pull -q --platform "$platform" "$published" 2>&1 >/dev/null); 
       exit 0
       ;;
   esac
-  echo "composition-diff: cannot pull $published: $err" >&2
-  if [ "${STRICT:-false}" = true ]; then exit 1; fi
+  echo "composition-diff: cannot pull $published anonymously: $err" >&2
   echo published=unknown
   echo changed=unknown
   exit 0

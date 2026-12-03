@@ -4,6 +4,12 @@ name: Build
 # contract test against the candidate, and publishes ghcr.io/quokkify/office-sandbox
 # with the tags :office and :office-YYYYMMDD-rN only when both architectures passed
 # and the composition changed. See README.md, "How the image is built".
+#
+# Trust boundary: build-test runs code from the pull request head and from the
+# skills hub, so it only ever holds a read token. The one job with a write
+# token, publish, runs on main only, executes no hub code and only the ci/
+# scripts of this run's own main commit, and pushes the archives build-test
+# tested after checking them against digests recorded before any hub code ran.
 on:
   pull_request:
   push:
@@ -62,13 +68,22 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    # Read only on every event: this job runs pull request and hub code.
     permissions:
       contents: read
-      packages: write
+    # An output that evaluates to an empty string is not set, so each leg
+    # fills only its own architecture's outputs.
+    outputs:
+      manifest-amd64: ${{ matrix.arch == 'amd64' && steps.archive.outputs.manifest || '' }}
+      config-amd64: ${{ matrix.arch == 'amd64' && steps.archive.outputs.config || '' }}
+      changed-amd64: ${{ matrix.arch == 'amd64' && steps.composition.outputs.changed || '' }}
+      manifest-arm64: ${{ matrix.arch == 'arm64' && steps.archive.outputs.manifest || '' }}
+      config-arm64: ${{ matrix.arch == 'arm64' && steps.archive.outputs.config || '' }}
+      changed-arm64: ${{ matrix.arch == 'arm64' && steps.composition.outputs.changed || '' }}
     env:
-      # Images leave the runner only from main, never from a pull request.
-      PUSH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-      FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+      ARCHIVE: ${{ github.workspace }}/office-${{ matrix.arch }}.tar
+      # Archives leave the job only from main, never from a pull request.
+      PUBLISHABLE: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     defaults:
       run:
         working-directory: image
@@ -105,7 +120,9 @@ jobs:
           # builds FROM the local candidate, which a container builder cannot see.
           use: false
 
-      - name: Build the office target
+      # The docker exporter writes one tar that is both a `docker load` archive
+      # and an OCI image layout; these exact bytes are tested and later pushed.
+      - name: Build the office target into an archive
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           builder: ${{ steps.buildx.outputs.name }}
@@ -117,8 +134,16 @@ jobs:
           provenance: false
           sbom: false
           labels: ${{ steps.meta.outputs.labels }}
-          tags: ${{ env.CANDIDATE }}
-          load: true
+          outputs: type=docker,name=${{ env.CANDIDATE }},dest=${{ env.ARCHIVE }}
+
+      # Recorded before any hub code runs; a step's outputs cannot be changed
+      # by later steps, so publish can check the archive against them.
+      - name: Record the archive digests
+        id: archive
+        run: sh ci/archive-digests.sh "$ARCHIVE" >>"$GITHUB_OUTPUT"
+
+      - name: Load the candidate
+        run: docker load -i "$ARCHIVE"
 
       - name: Check out the skills hub
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,50 +162,15 @@ jobs:
       - name: Check the size budget
         run: sh ci/size-budget.sh "$CANDIDATE" "$SIZE_BUDGET_MB"
 
-      - name: Log in to ghcr.io
-        if: env.PUSH == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # The same builder finds every layer of the tested build in its cache, so
-      # this pushes the tested image; verify-pushed proves it layer by layer.
-      - name: Push by digest, without a tag
-        id: push
-        if: env.PUSH == 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          context: image
-          target: office
-          pull: false
-          no-cache: false
-          provenance: false
-          sbom: false
-          labels: ${{ steps.meta.outputs.labels }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-
-      - name: Verify the pushed image is the tested one
-        if: env.PUSH == 'true'
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: sh ci/verify-pushed.sh "$CANDIDATE" "$IMAGE@$DIGEST"
-
-      # Runs after the push on purpose: once this run has pushed into the
-      # package, the registry answers "not found" for a missing :office tag
-      # instead of "denied" for a package that was never pushed, so a first
-      # publication is detected rather than mistaken for an access error.
+      # Anonymous: no registry credentials exist in this job.
       - name: Compare the composition with the published image
         id: composition
         env:
           PLATFORM: linux/${{ matrix.arch }}
-          # A registry error fails a run that may publish, unless it is forced.
-          STRICT: ${{ env.PUSH == 'true' && env.FORCE != 'true' }}
         run: sh ci/composition-diff.sh "$CANDIDATE" "$IMAGE:office" "$PLATFORM" "$RUNNER_TEMP/composition" >>"$GITHUB_OUTPUT"
 
       - name: Upload the composition snapshot
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: composition-${{ matrix.arch }}
@@ -188,28 +178,14 @@ jobs:
           retention-days: 30
           overwrite: true
 
-      - name: Record the result
-        if: env.PUSH == 'true'
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-          VERSION: ${{ needs.meta.outputs.version }}
-          PUBLISHED: ${{ steps.composition.outputs.published }}
-          CHANGED: ${{ steps.composition.outputs.changed }}
-          RESULT: ${{ runner.temp }}/result
-        run: |
-          mkdir -p "$RESULT"
-          printf '%s\n' "$DIGEST" >"$RESULT/digest"
-          printf '%s\n' "$VERSION" >"$RESULT/version"
-          printf '%s\n' "$PUBLISHED" >"$RESULT/published"
-          printf '%s\n' "$CHANGED" >"$RESULT/changed"
-
-      - name: Upload the result
-        if: env.PUSH == 'true'
+      - name: Upload the tested archive
+        if: env.PUBLISHABLE == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: result-${{ matrix.arch }}
-          path: ${{ runner.temp }}/result
+          name: image-${{ matrix.arch }}
+          path: ${{ env.ARCHIVE }}
           retention-days: 1
+          compression-level: 0
           if-no-files-found: error
           overwrite: true
 
@@ -218,37 +194,79 @@ jobs:
     # needs implies success: one failed architecture skips publishing entirely.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     steps:
-      - name: Check out the image repository
+      # A re-run of an old run must never move :office back to an older commit.
+      - name: Check that this run is for the head of main
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "stale=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::Stale run: $GITHUB_SHA is not the head of main ($head), not publishing."
+            echo "stale=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      # Only the ci/ scripts of this run's commit, which is on main: this job
+      # never runs for a pull request and never runs hub code.
+      - name: Check out the publishing scripts
+        if: steps.head.outputs.stale == 'false'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
+          sparse-checkout: ci
           persist-credentials: false
 
-      - name: Download the results
+      - name: Download the tested archives
+        if: steps.head.outputs.stale == 'false'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: result-*
-          path: ${{ runner.temp }}/results
+          pattern: image-*
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
 
       - name: Log in to ghcr.io
+        if: steps.head.outputs.stale == 'false'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Push the tested amd64 image by digest
+        if: steps.head.outputs.stale == 'false'
+        env:
+          MANIFEST: ${{ needs.build-test.outputs.manifest-amd64 }}
+          CONFIG: ${{ needs.build-test.outputs.config-amd64 }}
+        run: sh ci/push-archive.sh "$RUNNER_TEMP/images/office-amd64.tar" "$IMAGE" "$MANIFEST" "$CONFIG"
+
+      - name: Push the tested arm64 image by digest
+        if: steps.head.outputs.stale == 'false'
+        env:
+          MANIFEST: ${{ needs.build-test.outputs.manifest-arm64 }}
+          CONFIG: ${{ needs.build-test.outputs.config-arm64 }}
+        run: sh ci/push-archive.sh "$RUNNER_TEMP/images/office-arm64.tar" "$IMAGE" "$MANIFEST" "$CONFIG"
+
       - name: Set up Docker Buildx
+        if: steps.head.outputs.stale == 'false'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Publish the index if the composition changed
+        if: steps.head.outputs.stale == 'false'
         env:
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
           VERSION: ${{ needs.meta.outputs.version }}
-        run: sh ci/publish.sh "$IMAGE" "$VERSION" "$RUNNER_TEMP/results"
+          MANIFEST_AMD64: ${{ needs.build-test.outputs.manifest-amd64 }}
+          MANIFEST_ARM64: ${{ needs.build-test.outputs.manifest-arm64 }}
+          CHANGED_AMD64: ${{ needs.build-test.outputs.changed-amd64 }}
+          CHANGED_ARM64: ${{ needs.build-test.outputs.changed-arm64 }}
+        run: sh ci/publish.sh "$IMAGE" "$VERSION"
 
   report-failure:
     needs: [meta, build-test, publish]
