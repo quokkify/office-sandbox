@@ -2,7 +2,8 @@
 # Publishes the tested per-architecture images as one index under the moving
 # tag :office and the immutable tag :office-YYYYMMDD-rN, or leaves both tags
 # untouched when the composition did not change.
-# Usage: FORCE=true|false sh ci/publish.sh IMAGE RESULTS_DIR
+# Usage: FORCE=true|false sh ci/publish.sh IMAGE VERSION RESULTS_DIR
+# VERSION is the run's immutable tag, office-YYYYMMDD-rN, decided once per run.
 # RESULTS_DIR holds one result-<arch> directory per architecture, each with the
 # files digest, version, published and changed written by the build-test job.
 # Exit status: 0 published or nothing to publish, 1 failure, 2 usage.
@@ -10,19 +11,26 @@ set -eu
 
 archs='amd64 arm64'
 
-if [ "$#" -ne 2 ]; then
-  echo "usage: $0 IMAGE RESULTS_DIR" >&2
+if [ "$#" -ne 3 ]; then
+  echo "usage: $0 IMAGE VERSION RESULTS_DIR" >&2
   exit 2
 fi
 image=$1
-results=$2
+version=$2
+results=$3
+case $version in
+  office-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-r[0-9]*) ;;
+  *)
+    echo "publish: unexpected version: $version" >&2
+    exit 1
+    ;;
+esac
 
 summary() {
   echo "$1"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$1" >>"$GITHUB_STEP_SUMMARY"; fi
 }
 
-version=
 sources=
 reason=
 for arch in $archs; do
@@ -41,25 +49,15 @@ for arch in $archs; do
       exit 1
       ;;
   esac
-  # Both architectures must carry the same version label, which becomes the tag.
-  v=$(cat "$dir/version")
-  if [ -z "$version" ]; then
-    version=$v
-  elif [ "$v" != "$version" ]; then
-    echo "publish: version labels differ ($version, $v); re-run the whole workflow" >&2
+  # Sanity check: the image was labelled with this run's version.
+  if [ "$(cat "$dir/version")" != "$version" ]; then
+    echo "publish: the $arch result is not from version $version" >&2
     exit 1
   fi
   sources="$sources $image@$digest"
   if [ "$(cat "$dir/published")" = false ]; then reason=${reason:-":office does not exist yet"}; fi
   if [ "$(cat "$dir/changed")" = true ]; then reason=${reason:-"composition changed on $arch"}; fi
 done
-case $version in
-  office-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-r[0-9]*) ;;
-  *)
-    echo "publish: unexpected version label: $version" >&2
-    exit 1
-    ;;
-esac
 if [ "${FORCE:-false}" = true ]; then reason="forced"; fi
 
 if [ -z "$reason" ]; then
