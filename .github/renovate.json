@@ -10,6 +10,12 @@
   "semanticCommits": "enabled",
   "semanticCommitType": "deps",
   "automerge": false,
+  "vulnerabilityAlerts": {
+    "automerge": false
+  },
+  "lockFileMaintenance": {
+    "automerge": false
+  },
   "packageRules": [
     {
       "description": "Never automerge in this repository: every update, including the patch and digest updates the base preset would merge, waits for a human review, because the image processes untrusted documents",
