@@ -75,13 +75,14 @@ manual dispatch (with an optional `force`).
      from `quokkify/skills` at the ref in the repository variable `HUB_REF`
      (default `main`), run against the candidate image;
    - the size budget (below);
+   - outside pull requests, on `main`: a push of the tested image by digest,
+     without a tag, followed by a check that the pushed image has exactly the
+     layers of the tested one;
    - a composition snapshot (`dpkg-query -W`, `pip freeze`, the sha256 of the
      `rootfs/` files and of every file under `/usr/local`, and the contract
      settings of the image config), compared with the same snapshot of the
-     published `:office` for that architecture and kept as a run artifact;
-   - outside pull requests, on `main`: a push of the tested image by digest,
-     without a tag, followed by a check that the pushed image has exactly the
-     layers of the tested one.
+     published `:office` for that architecture and kept as a run artifact.
+   The run's tag and creation time come from a small first job, `meta`.
 2. **publish**, on `main` only, when both architectures passed and the
    composition changed on at least one of them, or `force` was set, or
    `:office` does not exist yet: one `docker buildx imagetools create` builds
@@ -94,10 +95,17 @@ A failure on either architecture publishes nothing: the index is always
 complete and `:office` keeps pointing to the last good image. Digests pushed
 before a later failure stay in the registry untagged; a re-run is safe.
 
-**First publication.** The registry answers "denied" rather than "not found"
-for a package that has never been pushed, which the comparison cannot tell
-apart from an access problem. Publish the first image by running the workflow
-manually on `main` with `force`.
+**First publication.** A first `meta` job fixes the run's immutable tag and
+creation time once, so both architectures carry the same version. Each
+architecture pushes its tested image by digest *before* comparing with
+`:office`: once the package exists, the registry answers "not found" for a
+missing `:office`, which counts as "not published yet" and publishes. Any other
+registry error fails the build. A plain first push to `main` therefore
+publishes without `force`.
+
+**`HUB_REF`.** The contract test lives in `quokkify/skills`. While it exists
+only on a branch of the hub, set the repository variable `HUB_REF` to that
+branch (currently `feat/office-sandbox`); without the variable `main` is used.
 
 ### Size budget
 
