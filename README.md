@@ -13,17 +13,22 @@ Published as `ghcr.io/quokkify/office-sandbox` for `linux/amd64` and `linux/arm6
 ## What is inside
 
 - Debian `trixie-slim`, pinned by digest.
-- Python 3 in a virtual environment at `/opt/venv` with the exact versions in
-  [`requirements.txt`](requirements.txt): `openpyxl`, `python-docx`,
-  `python-pptx`, `pypdf`.
+- Python 3 in a virtual environment at `/opt/venv` with the four direct
+  libraries pinned to exact versions in [`requirements.txt`](requirements.txt):
+  `openpyxl`, `python-docx`, `python-pptx`, `pypdf`. They are updated by pull
+  request. Their own dependencies (such as `lxml` and `pillow`) and the Debian
+  packages are not locked: the weekly rebuild refreshes them. Every change of
+  either kind is part of the composition comparison below and is therefore
+  visible.
 - Headless LibreOffice (`calc`, `writer`, `impress`, the `-nogui` packages),
   installed without recommended packages and without Java.
 - Fonts: Liberation, Carlito, Caladea, DejaVu.
 - `pdftoppm` from `poppler-utils`, for rendering PDF pages to images.
 - `/usr/local/bin/soffice`: a wrapper that runs LibreOffice headless with a
   throwaway profile in `/tmp`, so it works under any uid. The profile makes
-  LibreOffice recalculate spreadsheets on every load, so stale cached formula
-  results in a document are never returned.
+  LibreOffice recalculate xlsx files on load (proved by the self-test); the
+  same setting is applied to ods. Cells with volatile functions or external
+  references get values computed at load time inside the sandbox.
 - `/usr/local/bin/office-selftest`: decides whether the image is fit; no
   arguments, exit 0 means fit.
 
@@ -83,6 +88,8 @@ manual dispatch (with an optional `force`).
    - the hub's contract test, `skills/productivity/office-sandbox/tests/contract.sh`
      from `quokkify/skills` at the ref in the repository variable `HUB_REF`
      (default `main`), run against the candidate image;
+   - `office-selftest` once more under the reduced flag set a consumer uses to
+     vet a new image before switching to it (contract point 4);
    - the size budget (below);
    - a composition snapshot (`dpkg-query -W`, `pip freeze`, the sha256 of the
      `rootfs/` files and of every file under `/usr/local`, and the contract
@@ -109,12 +116,14 @@ A failure on either architecture publishes nothing: the index is always
 complete and `:office` keeps pointing to the last good image. Re-running an old
 run publishes nothing, since its commit is no longer the head of `main`.
 "Re-run failed jobs" on the latest run reuses the tested archives and the run's
-version. A full re-run of the latest run rebuilds without cache and gets new
+version; the tested archives are kept for one day, so this works only within a
+day of the run. A full re-run of the latest run rebuilds without cache and gets new
 digests: on the same UTC day it either finds nothing to publish or fails loudly
 at the dated tag, which is never moved to other images.
 
 **Trust.** Pull request code and hub code only ever run with a read-only token;
-the write token exists only in `publish`. On events other than pull requests,
+the registry write token exists only in `publish`, and `report-failure` holds
+`issues: write` on `main` only. On events other than pull requests,
 the code on `main` and the hub at `HUB_REF` are trusted, so `HUB_REF` should
 point at a protected ref (it is a feature branch only until the hub change
 merges).
@@ -185,7 +194,12 @@ Rules for the pull request, which is public and is never merged automatically:
   local files or arbitrary build commands.
 
 The [pull request template](.github/pull_request_template.md) holds this
-checklist; `CODEOWNERS` requires the owner's review.
+checklist, and `CODEOWNERS` names the owner as reviewer. The repository itself
+does not enforce the review: `main` must be protected by a ruleset that
+requires a pull request, both `build-test` checks and a code-owner approval,
+and automated contributors must use an identity that is not a repository
+administrator, otherwise the review requirement can be bypassed. The owner
+applies these settings when the repository is created.
 
 ## Working locally
 
