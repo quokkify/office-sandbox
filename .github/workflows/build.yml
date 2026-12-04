@@ -159,6 +159,15 @@ jobs:
           OFFICE_SANDBOX_IMAGE: ${{ env.CANDIDATE }}
         run: sh skills/productivity/office-sandbox/tests/contract.sh
 
+      # Mirrors the consumer-side pre-flight check a server runs before moving
+      # its live tag; these flags must change together with that check.
+      - name: Run the self-test under the reduced flag set
+        run: >-
+          docker run --rm --network none --read-only --tmpfs /tmp
+          --cap-drop ALL --security-opt no-new-privileges
+          --memory 768m --pids-limit 256 --user 65534:65534
+          "$CANDIDATE" office-selftest
+
       - name: Check the size budget
         run: sh ci/size-budget.sh "$CANDIDATE" "$SIZE_BUDGET_MB"
 
