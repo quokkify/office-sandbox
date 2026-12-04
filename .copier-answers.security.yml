@@ -1,0 +1,11 @@
+_commit: v4.3.7
+_src_path: https://github.com/quokkify/ci-kit.git
+module: security
+toolkit_version: v4.3.7
+gitleaks: true
+codeql: true
+codeql_languages: []
+codeql_aggregate: false
+gitleaks_job_name: gitleaks
+gitleaks_scan: history
+gitleaks_aggregate: false
