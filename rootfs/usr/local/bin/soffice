@@ -1,7 +1,17 @@
 #!/bin/sh
 # Runs LibreOffice with a throwaway profile so it works under any uid,
-# including one without a passwd entry.
+# including one without a passwd entry. The profile is seeded to recalculate
+# spreadsheets on load (RecalcMode 0 = always, 1 = never), because a cached
+# formula result in an untrusted workbook may be stale.
 profile=$(mktemp -d /tmp/soffice-profile.XXXXXX) || exit 1
 trap 'rm -rf "$profile"' EXIT
 trap 'exit 143' HUP INT TERM
+mkdir "$profile/user" || exit 1
+cat > "$profile/user/registrymodifications.xcu" <<'XCU' || exit 1
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="ODFRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+</oor:items>
+XCU
 /usr/bin/soffice --headless "-env:UserInstallation=file://$profile" "$@"

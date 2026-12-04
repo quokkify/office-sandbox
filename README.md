@@ -21,7 +21,9 @@ Published as `ghcr.io/quokkify/office-sandbox` for `linux/amd64` and `linux/arm6
 - Fonts: Liberation, Carlito, Caladea, DejaVu.
 - `pdftoppm` from `poppler-utils`, for rendering PDF pages to images.
 - `/usr/local/bin/soffice`: a wrapper that runs LibreOffice headless with a
-  throwaway profile in `/tmp`, so it works under any uid.
+  throwaway profile in `/tmp`, so it works under any uid. The profile makes
+  LibreOffice recalculate spreadsheets on every load, so stale cached formula
+  results in a document are never returned.
 - `/usr/local/bin/office-selftest`: decides whether the image is fit; no
   arguments, exit 0 means fit.
 

@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 CYRILLIC = "Привет мир"
@@ -35,6 +36,40 @@ def check_xlsx_recalc(work):
     value = openpyxl.load_workbook(out / "calc.xlsx", data_only=True).active["A3"].value
     if value != 42:
         raise AssertionError(f"cached SUM is {value!r}, expected 42")
+
+
+def check_recalc_stale(work):
+    import openpyxl
+
+    src = work / "stale.xlsx"
+    once = work / "stale-once"
+    twice = work / "stale-twice"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["A1"], ws["A2"], ws["A3"] = 2, 40, "=SUM(A1:A2)"
+    wb.save(src)
+    # The first conversion leaves a workbook that carries the cached value 42.
+    soffice("--convert-to", "xlsx", "--outdir", str(once), str(src))
+    cached = once / "stale.xlsx"
+    sheet = "xl/worksheets/sheet1.xml"
+    stale = work / "stale-edit.xlsx"
+    with zipfile.ZipFile(cached) as zin, zipfile.ZipFile(stale, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == sheet:
+                xml = data.decode()
+                edited, count = re.subn(r'(<c r="A1"[^>]*><v>)2(</v>)', r"\g<1>10\g<2>", xml)
+                if count != 1:
+                    raise AssertionError(f"A1 value not found once in {sheet}: {count} matches")
+                data = edited.encode()
+            zout.writestr(item, data)
+    ws = openpyxl.load_workbook(stale, data_only=True).active
+    if (ws["A1"].value, ws["A3"].value) != (10, 42):
+        raise AssertionError(f"fixture not stale: A1={ws['A1'].value!r}, A3={ws['A3'].value!r}")
+    soffice("--convert-to", "xlsx", "--outdir", str(twice), str(stale))
+    value = openpyxl.load_workbook(twice / "stale-edit.xlsx", data_only=True).active["A3"].value
+    if value != 50:
+        raise AssertionError(f"stale cached SUM is {value!r} after load, expected 50")
 
 
 def check_docx_to_pdf(work):
@@ -105,7 +140,7 @@ def check_no_java(work):
         raise AssertionError(f"java packages installed: {', '.join(java)}")
 
 
-CHECKS = (check_imports, check_xlsx_recalc, check_docx_to_pdf,
+CHECKS = (check_imports, check_xlsx_recalc, check_recalc_stale, check_docx_to_pdf,
           check_pptx_to_pdf, check_pdf_render, check_fonts, check_no_java)
 
 
