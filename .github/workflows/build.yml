@@ -270,7 +270,8 @@ jobs:
 
   report-failure:
     needs: [meta, build-test, publish]
-    if: failure() && github.event_name != 'pull_request'
+    # main only: it runs ci/report-failure.sh from the run's commit with issues: write.
+    if: failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
