@@ -71,8 +71,14 @@ else
   case $err in
     *"$image:office: not found"* | *"manifest unknown"* | *"MANIFEST_UNKNOWN"*) exists=false ;;
     *)
-      echo "publish: cannot tell whether $image:office exists: $err" >&2
-      exit 1
+      # force is the documented way out when the registry answers something
+      # unexpected; it still goes through every check above and below.
+      if [ "${FORCE:-false}" != true ]; then
+        echo "publish: cannot tell whether $image:office exists: $err" >&2
+        exit 1
+      fi
+      echo "publish: warning: cannot tell whether $image:office exists, publishing because of force: $err" >&2
+      exists=unknown
       ;;
   esac
 fi
