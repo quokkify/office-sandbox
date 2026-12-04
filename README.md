@@ -105,18 +105,30 @@ manual dispatch (with an optional `force`).
 
 A failure on either architecture publishes nothing: the index is always
 complete and `:office` keeps pointing to the last good image. Re-running an old
-run publishes nothing, since its commit is no longer the head of `main`;
-re-running the latest run is safe, because the dated tag is never moved to
-other images.
+run publishes nothing, since its commit is no longer the head of `main`.
+"Re-run failed jobs" on the latest run reuses the tested archives and the run's
+version. A full re-run of the latest run rebuilds without cache and gets new
+digests: on the same UTC day it either finds nothing to publish or fails loudly
+at the dated tag, which is never moved to other images.
+
+**Trust.** Pull request code and hub code only ever run with a read-only token;
+the write token exists only in `publish`. On events other than pull requests,
+the code on `main` and the hub at `HUB_REF` are trusted, so `HUB_REF` should
+point at a protected ref (it is a feature branch only until the hub change
+merges).
 
 **First publication.** build-test reads `:office` without credentials, so for a
 package that was never pushed (or is private) it only learns "unknown". The
 publish job decides: after it has pushed the digests, the package exists and
 the registry answers "not found" for a missing `:office`, which counts as "not
 published yet" and publishes. A plain first push to `main` therefore publishes
-without `force`. If `:office` exists but build-test could not read it, the
-build fails: the package must be public, as the launcher pulls it
-anonymously. Any other registry error also fails the build.
+without `force`. Any other registry answer fails the build; a manual run with
+`force` then publishes anyway, after the same tests and checks.
+
+One-time step after the first publication: set the package's visibility to
+**public** (new organisation packages are private). The launcher pulls
+`:office` anonymously, and until the package is public the next push or
+scheduled run fails, because build-test cannot read `:office` to compare.
 
 **Pinning.** Third-party actions are pinned by commit SHA with a version
 comment. The first-party `quokkify/ci-kit` reusable workflows and actions in
