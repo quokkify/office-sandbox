@@ -3,7 +3,7 @@ name: Build
 # Builds the office image natively on amd64 and arm64, runs the skills hub
 # contract test against the candidate, and publishes ghcr.io/quokkify/office-sandbox
 # with the tags :office and :office-YYYYMMDD-rN only when both architectures passed
-# and the composition changed. See README.md, "How the image is built".
+# and the composition changed. See docs/build.md.
 #
 # Trust boundary: build-test runs code from the pull request head and from the
 # skills hub, so it only ever holds a read token. The one job with a write
