@@ -1,7 +1,7 @@
-_commit: v4.3.7
+_commit: v5.0.0
 _src_path: https://github.com/quokkify/ci-kit.git
 module: security
-toolkit_version: v4.3.7
+toolkit_version: v5.0.0
 gitleaks: true
 codeql: true
 codeql_languages: []
