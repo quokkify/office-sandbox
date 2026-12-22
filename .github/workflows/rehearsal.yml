@@ -1,0 +1,10 @@
+# Rehearsal of a failing check, never merged: actionlint must refuse the unknown step.
+name: Rehearsal
+on: workflow_dispatch
+permissions: {}
+jobs:
+  fail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo "${{ steps.missing.outputs.value }}"
