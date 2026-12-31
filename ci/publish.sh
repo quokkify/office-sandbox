@@ -30,6 +30,15 @@ summary() {
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$1" >>"$GITHUB_STEP_SUMMARY"; fi
 }
 
+# not_found REFERENCE ERROR: whether ERROR is the registry's definite answer
+# that REFERENCE does not exist, and not a network or permission problem.
+not_found() {
+  case $2 in
+    *"$1: not found"* | *"manifest unknown"* | *"MANIFEST_UNKNOWN"*) return 0 ;;
+  esac
+  return 1
+}
+
 # The images themselves must say what the tag will say: a consumer reads the
 # version label to name the image it runs and to roll back to it.
 sources=
@@ -67,20 +76,16 @@ done
 # answers "denied" only for a package that was never pushed).
 if err=$(docker buildx imagetools inspect --raw "$image:office" 2>&1 >/dev/null); then
   exists=true
+elif not_found "$image:office" "$err"; then
+  exists=false
+elif [ "${FORCE:-false}" = true ]; then
+  # force is the documented way out when the registry answers something
+  # unexpected; it still goes through every check above and below.
+  echo "publish: warning: cannot tell whether $image:office exists, publishing because of force: $err" >&2
+  exists=unknown
 else
-  case $err in
-    *"$image:office: not found"* | *"manifest unknown"* | *"MANIFEST_UNKNOWN"*) exists=false ;;
-    *)
-      # force is the documented way out when the registry answers something
-      # unexpected; it still goes through every check above and below.
-      if [ "${FORCE:-false}" != true ]; then
-        echo "publish: cannot tell whether $image:office exists: $err" >&2
-        exit 1
-      fi
-      echo "publish: warning: cannot tell whether $image:office exists, publishing because of force: $err" >&2
-      exists=unknown
-      ;;
-  esac
+  echo "publish: cannot tell whether $image:office exists: $err" >&2
+  exit 1
 fi
 
 if [ "${FORCE:-false}" = true ]; then
@@ -98,8 +103,10 @@ else
 fi
 
 # The dated tag is immutable. A re-run of this job finds it pointing at the same
-# per-architecture images and only moves :office to it; anything else is refused.
-if raw=$(docker buildx imagetools inspect --raw "$image:$version" 2>/dev/null); then
+# per-architecture images and only moves :office to it; anything else is refused,
+# also with force: creating a tag that may exist could move it.
+if err=$(docker buildx imagetools inspect --raw "$image:$version" 2>&1 >/dev/null); then
+  raw=$(docker buildx imagetools inspect --raw "$image:$version")
   existing=$(printf '%s\n' "$raw" | jq -r '[.manifests[].digest] | sort | join(" ")')
   # shellcheck disable=SC2086 # split the list of references on purpose
   wanted=$(for s in $sources; do echo "${s#*@}"; done | LC_ALL=C sort | tr '\n' ' ')
@@ -110,6 +117,9 @@ if raw=$(docker buildx imagetools inspect --raw "$image:$version" 2>/dev/null); 
   docker buildx imagetools create -t "$image:office" "$image:$version"
   summary "Re-run: $image:$version already existed; :office now points to it ($reason)."
   exit 0
+elif ! not_found "$image:$version" "$err"; then
+  echo "publish: cannot tell whether $image:$version exists: $err" >&2
+  exit 1
 fi
 
 # shellcheck disable=SC2086 # one argument per source reference

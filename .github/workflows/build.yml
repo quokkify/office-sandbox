@@ -97,6 +97,9 @@ jobs:
       - name: Check the public boundary
         run: sh tests/public-boundary.sh
 
+      - name: Test the publishing rules
+        run: sh tests/ci-publish.sh
+
       - name: Prepare labels
         id: meta
         env:
@@ -116,8 +119,9 @@ jobs:
         id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # Keep the default builder for plain `docker build`: the contract test
-          # builds FROM the local candidate, which a container builder cannot see.
+          # Keep the default builder for plain `docker build`: the contract test and
+          # the composition test build FROM the local candidate, which a container
+          # builder cannot see.
           use: false
 
       # The docker exporter writes one tar that is both a `docker load` archive
@@ -167,6 +171,9 @@ jobs:
           --cap-drop ALL --security-opt no-new-privileges
           --memory 768m --pids-limit 256 --user 65534:65534
           "$CANDIDATE" office-selftest
+
+      - name: Test the composition listing
+        run: sh tests/composition.sh "$CANDIDATE"
 
       - name: Check the size budget
         run: sh ci/size-budget.sh "$CANDIDATE" "$SIZE_BUDGET_MB"

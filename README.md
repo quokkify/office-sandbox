@@ -128,6 +128,8 @@ docker build --target office -t office-sandbox:dev .
 docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
   --security-opt no-new-privileges --user 12345:12345 office-sandbox:dev office-selftest
 sh ci/size-budget.sh office-sandbox:dev 750
+sh tests/composition.sh office-sandbox:dev
+sh tests/ci-publish.sh
 sh tests/public-boundary.sh
 # from a checkout of quokkify/skills:
 OFFICE_SANDBOX_IMAGE=office-sandbox:dev sh skills/productivity/office-sandbox/tests/contract.sh
