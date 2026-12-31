@@ -28,14 +28,15 @@ meta → build-test (amd64, arm64) → publish (main only)
 
 ### build-test
 
-1. `tests/public-boundary.sh`.
+1. `tests/public-boundary.sh` and `tests/ci-publish.sh` (the publishing rules against a fake registry).
 2. Build of the `office` target with `--pull` into one archive (a `docker load` tar that is also an OCI layout). Push, schedule and dispatch builds use no layer cache, so apt packages are refreshed.
 3. Record the manifest and config digests before any hub code runs, then load the archive.
 4. Hub contract test: `skills/productivity/office-sandbox/tests/contract.sh` from `quokkify/skills` at `HUB_REF`.
 5. `office-selftest` under the reduced flag set a consumer uses (contract point 4).
-6. Size budget.
-7. Composition snapshot (`dpkg-query -W`, `pip freeze`, sha256 of `rootfs/` and `/usr/local`, contract settings), compared with the published `:office` pulled anonymously, kept as an artifact.
-8. On `main` only: upload the tested archive. Nothing is pushed here.
+6. `tests/composition.sh`: the composition shows every kind of change, and a new version label is not one.
+7. Size budget.
+8. Composition snapshot (contract settings, Dockerfile instructions, `dpkg-query -W`, `pip freeze`, and mode, owner and sha256 of everything under `/usr/local`), compared with the published `:office` pulled anonymously, kept as an artifact.
+9. On `main` only: upload the tested archive. Nothing is pushed here.
 
 ### publish
 
@@ -68,7 +69,8 @@ meta → build-test (amd64, arm64) → publish (main only)
 | "Re-run failed jobs" on the latest   | Reuses the tested archives and version; works within one day (archive retention)       |
 | Full re-run of the latest            | Rebuilds with new digests; same UTC day → nothing to publish, or fails at the dated tag |
 
-The dated tag is never moved to another image.
+The dated tag is never moved to another image. When the registry does not clearly answer whether
+it exists, publishing stops, also with `force`.
 
 ---
 
