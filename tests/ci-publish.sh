@@ -95,6 +95,7 @@ unchanged="CHANGED_AMD64=false CHANGED_ARM64=false"
   run "a change on one architecture publishes" 0 1 "" "$version" CHANGED_AMD64=false
   run "unchanged composition leaves the tags" 0 0 "" "$version" $unchanged
   run "first publication" 0 1 "" "$version" $unchanged FAKE_OFFICE=missing
+  run "first publication that build-test could not compare" 0 1 "" "$version" CHANGED_AMD64=unknown CHANGED_ARM64=unknown FAKE_OFFICE=missing
   run "private package is refused" 1 0 "the package must be public" "$version" CHANGED_ARM64=unknown
   run "force publishes" 0 1 "" "$version" $unchanged FORCE=true
   run "unreadable registry is refused" 1 0 "cannot tell whether" "$version" FAKE_OFFICE=error
@@ -107,6 +108,7 @@ unchanged="CHANGED_AMD64=false CHANGED_ARM64=false"
   run "unreadable dated tag is refused" 1 0 "cannot tell whether $image:$version exists" "$version" FAKE_DATED=error
   run "force does not publish over an unreadable dated tag" 1 0 "cannot tell whether $image:$version exists" "$version" FAKE_DATED=error FORCE=true
   run "dated tag with other images is refused" 1 0 "refusing to move it" "$version" FAKE_DATED="$other"
+  run "force does not move a dated tag with other images" 1 0 "refusing to move it" "$version" FAKE_DATED="$other" FORCE=true
 }
 
 if [ "$failures" -gt 0 ]; then
